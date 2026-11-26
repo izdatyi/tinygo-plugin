@@ -31,7 +31,9 @@ suspend fun supplyHeapAllocsFromOutput(module: Module, processOutput: String): M
             if (VfsUtil.isAncestor(tinyGoSdkRoot, f, false)) {
                 val relativePath = VfsUtil.getRelativePath(f, tinyGoSdkRoot)
                 if (relativePath != null) {
-                    f = tinyGoSettings.cachedGoRoot.sdkRoot?.findFileByRelativePath(relativePath)!!
+                    tinyGoSettings.cachedGoRoot.sdkRoot
+                        ?.findFileByRelativePath(relativePath)
+                        ?.let { f = it }
                 }
             }
             f

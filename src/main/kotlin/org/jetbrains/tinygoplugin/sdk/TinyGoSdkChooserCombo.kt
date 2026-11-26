@@ -196,10 +196,16 @@ class TinyGoSdkChooserCombo(
             }
 
             @RequiresBackgroundThread
-            override fun discoverSdks(): MutableList<TinyGoSdk> =
-                allKnownSdks.onEach { sdk ->
-                    sdk.refreshValidity()
+            override fun discoverSdks(): MutableList<TinyGoSdk> {
+                val sdkListService = service<TinyGoSdkList>()
+                val loadedSdks = sdkListService.loadedSdks.toList()
+                val validLoadedSdks = loadedSdks.filter { it.refreshValidity() }
+                if (validLoadedSdks.size != loadedSdks.size) {
+                    sdkListService.retainOnly(validLoadedSdks)
                 }
+                val downloadingSdks = service<TinyGoDownloadSdkService>().downloadingTinyGoSdks.toList()
+                return (validLoadedSdks + downloadingSdks).toMutableList()
+            }
         },
         GoSdkActionsProvider {
             listOf(

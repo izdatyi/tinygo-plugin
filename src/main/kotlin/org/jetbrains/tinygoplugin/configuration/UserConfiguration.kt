@@ -128,16 +128,23 @@ internal class UserConfigurationImpl(
         TinyGoServiceScope.getScope(project).launch(Dispatchers.IO) {
             val sdkListService = service<TinyGoSdkList>()
             val allSdks = sdkListService.loadedSdks.toList()
+            val validSdks = mutableListOf<TinyGoSdk>()
             for (sdk in allSdks) {
-                if (sdk.refreshValidity() && sdk.computeVersion(project)) {
-                    sdkListService.addSdk(sdk)
+                if (sdk.refreshValidity()) {
+                    sdk.computeVersion(project)
+                    validSdks.add(sdk)
                 }
             }
             val currentSdk = myState.sdk
-            if (currentSdk.refreshValidity() && currentSdk.computeVersion(project)) {
-                myState.sdk = currentSdk
-                sdkListService.addSdk(currentSdk)
+            if (currentSdk.refreshValidity()) {
+                if (currentSdk.computeVersion(project)) {
+                    myState.sdk = currentSdk
+                }
+                if (validSdks.none { it.homeUrl == currentSdk.homeUrl }) {
+                    validSdks.add(currentSdk)
+                }
             }
+            sdkListService.retainOnly(validSdks)
         }
     }
 }

@@ -16,7 +16,6 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.impl.BackgroundableProcessIndicator
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.withProgressText
@@ -55,8 +54,8 @@ suspend fun TinyGoConfiguration.extractTinyGoInfo(msg: String) {
         val cachedGoRoot = cachedGoRootPattern.findFirst(msg)
 
         val cachedGoRootSdk =
-            readAction {
-                GoSdk.fromUrl(VfsUtil.pathToUrl(cachedGoRoot.firstGroup()))
+            withContext(Dispatchers.IO) {
+                GoSdk.fromHomePath(cachedGoRoot.firstGroup(), true)
             }
         writeAction {
             this.goArch = goArch.firstGroup()

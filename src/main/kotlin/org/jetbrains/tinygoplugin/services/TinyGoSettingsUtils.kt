@@ -5,6 +5,7 @@ import com.intellij.execution.RunManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
+import com.intellij.util.xmlb.XmlSerializerUtil
 import org.jetbrains.tinygoplugin.configuration.GarbageCollector
 import org.jetbrains.tinygoplugin.configuration.Scheduler
 import org.jetbrains.tinygoplugin.configuration.TinyGoConfiguration
@@ -22,6 +23,7 @@ fun propagateGoFlags(
     for (module in modules) {
         val goSettings = GoModuleSettings.getInstance(module)
         val buildSettings = com.goide.project.GoBuildTargetSettings()
+        XmlSerializerUtil.copyBean(goSettings.buildTargetSettings, buildSettings)
         buildSettings.arch = settings.goArch
         buildSettings.os = settings.goOS
         buildSettings.customFlags =
