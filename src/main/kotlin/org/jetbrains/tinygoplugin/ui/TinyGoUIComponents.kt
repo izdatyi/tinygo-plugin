@@ -52,7 +52,7 @@ fun generateTinyGoNewProjectSettingsPanel(
     parent: Disposable,
 ): JPanel =
     panel {
-        tinyGoSettings(project, projectPathSupplier, wrapper, parent, deferSdkDownload = true)
+        tinyGoSettings(project, projectPathSupplier, wrapper, parent, deferSdkDownload = true, selectFirstSdk = true)
     }
 
 private fun AtomicBoolean.lockOrSkip(action: () -> Unit) {
@@ -92,17 +92,26 @@ fun Row.tinyGoSdkComboChooser(
     property: GraphProperty<TinyGoSdk>,
     parentDisposable: Disposable,
     deferSdkDownload: Boolean,
+    selectFirstSdk: Boolean,
 ): Cell<TinyGoSdkChooserCombo> =
     cell(TinyGoSdkChooserCombo(projectPathSupplier, project, deferSdkDownload))
         .align(Align.FILL)
         .applyToComponent {
             this.launchOnShow("tinyGoSdkComboChooser", Dispatchers.Default) {
                 val currentSdk: TinyGoSdk = property.get()
-                withContext(Dispatchers.EDT) {
-                    if (currentSdk != nullSdk && currentSdk.homeUrl.isNotEmpty()) {
+                if (currentSdk != nullSdk && currentSdk.homeUrl.isNotEmpty()) {
+                    withContext(Dispatchers.EDT) {
                         addSdk(currentSdk, true)
                         selectSdkByUrl(currentSdk.homeUrl)
-                    } else {
+                    }
+                } else if (selectFirstSdk) {
+                    selectFirstNotNullSdk()
+                    val firstSdk = comboBox.model.selectedItem as TinyGoSdk
+                    withContext(Dispatchers.EDT) {
+                        property.set(firstSdk)
+                    }
+                } else {
+                    withContext(Dispatchers.EDT) {
                         selectSdkByUrl(nullSdk.homeUrl)
                     }
                 }
@@ -135,6 +144,7 @@ private fun Panel.tinyGoSettings(
     wrapper: TinyGoPropertiesWrapper,
     parentDisposable: Disposable,
     deferSdkDownload: Boolean = false,
+    selectFirstSdk: Boolean = false,
 ) {
     lateinit var tinyGoSdkComboChooser: Cell<TinyGoSdkChooserCombo>
     row(TinyGoBundle.message(SDK_LABEL)) {
@@ -145,6 +155,7 @@ private fun Panel.tinyGoSettings(
                 wrapper.tinyGoSdkPath,
                 parentDisposable,
                 deferSdkDownload,
+                selectFirstSdk,
             )
     }
     panel {

@@ -2,14 +2,43 @@ package org.jetbrains.tinygoplugin.services
 
 import com.goide.project.GoModuleSettings
 import com.intellij.execution.RunManager
+import com.intellij.openapi.application.edtWriteAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.util.xmlb.XmlSerializerUtil
+import kotlinx.coroutines.launch
 import org.jetbrains.tinygoplugin.configuration.GarbageCollector
 import org.jetbrains.tinygoplugin.configuration.Scheduler
 import org.jetbrains.tinygoplugin.configuration.TinyGoConfiguration
+import org.jetbrains.tinygoplugin.configuration.updateExtLibrariesAndCleanCache
 import org.jetbrains.tinygoplugin.runconfig.TinyGoRunConfiguration
+import org.jetbrains.tinygoplugin.sdk.TinyGoDownloadSdkService
+import org.jetbrains.tinygoplugin.sdk.TinyGoDownloadingSdk
+
+fun extractTinyGoSettings(
+    project: Project,
+    tinyGoSettings: TinyGoConfiguration,
+) {
+    TinyGoServiceScope.getScope(project).launch {
+        val downloadingSdk = tinyGoSettings.sdk as? TinyGoDownloadingSdk
+        if (downloadingSdk != null) {
+            val downloadService = service<TinyGoDownloadSdkService>()
+            downloadService.downloadTinyGoSdk(downloadingSdk, project) { }
+            tinyGoSettings.sdk = downloadService.awaitDownloadedSdk(downloadingSdk)
+        }
+        val output =
+            project.service<TinyGoInfoExtractor>().extractTinyGoInfo(tinyGoSettings)
+                ?: return@launch
+        tinyGoSettings.extractTinyGoInfo(output)
+        edtWriteAction {
+            tinyGoSettings.saveState(project)
+            propagateGoFlags(project, tinyGoSettings)
+            updateExtLibrariesAndCleanCache(project)
+        }
+    }
+}
 
 fun propagateGoFlags(
     project: Project,

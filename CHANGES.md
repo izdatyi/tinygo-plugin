@@ -1,6 +1,6 @@
-# Полный отчет об изменениях относительно оригинального релиза JetBrains (версия 0.6.1)
+# Полный отчет об изменениях относительно оригинального релиза JetBrains (версия 0.6.2)
 
-В данном документе приведено **построчное сравнение каждого измененного файла** исходного кода плагина с эталонным репозиторием `tinygo-plugin-jetbrains` (v0.6.1) для версии форка `0.6.1.1`.
+В данном документе приведено **построчное сравнение каждого измененного файла** исходного кода плагина с эталонным репозиторием `tinygo-plugin-jetbrains` (v0.6.2) для версии форка `0.6.2.1`.
 Все файлы перечислены в **строгом алфавитном порядке**.
 
 ---
@@ -218,10 +218,12 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/services/TinyGoSettingsService.kt`
 
 #### Построчные изменения:
-1. **Метод `modified(project)` (строки 90–105):**
+1. **Свойство `sdk` в `TinyGoConfigurationWithTagUpdate`:**
+   * Сохранены правки `0.6.2` (`replaceWhenDownloaded` и конвертация скачанного `TinyGoDownloadingSdk` в локальный SDK).
+2. **Метод `modified(project)`:**
    * Проверяет расхождения флагов `goArch`, `goOS` и нормализованных `goTags` с модулем GoLand. Кнопка «Apply» становится активной, если модуль GoLand не синхронизирован с настройками TinyGo, и корректно отключается после применения.
-2. **Метод `apply()` (строки 118–150):**
-   * Сохранен `super.apply()` для сохранения данных формы UI DSL v2 в GoLand 2026.3.
+3. **Метод `apply()`:**
+   * Сохранен `super.apply()` для сохранения данных формы UI DSL v2 в GoLand 2026.3, а также вызов `extractTinyGoSettings` из `0.6.2` при нажатии OK во время скачивания SDK.
    * При отключении TinyGo сбрасывает настройки модуля (`resetGoFlags(project)`), при включении применяет флаги (`propagateGoFlags`) и сохраняет проект.
 
 ---
@@ -230,7 +232,8 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/services/TinyGoSettingsUtils.kt`
 
 #### Построчные изменения:
-1. **Функции `propagateGoFlags` и `resetGoFlags` (строки 13–49):**
+1. **Функции `extractTinyGoSettings`, `propagateGoFlags` и `resetGoFlags` (строки 18–73):**
+   * Перенесена `extractTinyGoSettings` из `0.6.2` (сдвиг номеров строк наших функций).
    * Сохранен фикс `0.6.1` с `XmlSerializerUtil.copyBean(goSettings.buildTargetSettings, buildSettings)` в сочетании с обновлением `GoBuildTargetSettings` по всем модулям проекта, фильтрацией пустых тегов и обязательным `project.save()`.
    * Добавлена `resetGoFlags(project)` для сброса флагов при отключении TinyGo.
 
@@ -240,9 +243,9 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/ui/TinyGoUIComponents.kt`
 
 #### Построчные изменения:
-1. **Метод `tinyGoSdkComboChooser` (строки 100–125):**
-   * В `launchOnShow` добавлена безопасная проверка текущего SDK, исключающая принудительный автовыбор первого SDK при старте в режиме `<No SDK>`.
-2. **Метод `targetChooser` (строки 183–236):**
+1. **Метод `tinyGoSdkComboChooser`:**
+   * Учтен параметр `selectFirstSdk` из `0.6.2` (`false` в Settings, `true` в мастере нового проекта): в Settings исключен принудительный автовыбор первого SDK при старте в режиме `<No SDK>`.
+2. **Метод `targetChooser`:**
    * Сохранена инициализация `text = initial` и синхронизация `childComponent.selectedIndex`.
    * Сохранен фильтр в `addItemListener` (`if (it.stateChange == ItemEvent.SELECTED && newItem.isNotEmpty())`), исключающий затирание выбранного таргета при открытии диалога.
 
@@ -260,10 +263,10 @@
 
 # 2. Файлы конфигурации сборки и проекта
 
-1. **`AGENTS.md`** — Свод 16 обязательных правил разработки, регламент сборки и окружение проекта под GoLand 2026.3 и эталон 0.6.1.
-2. **`CHANGELOG.md`** — Описание релиза 0.6.1.1 для GoLand 2026.3–2027.1.
-3. **`VERSION`** — Версия плагина (`0.6.1.1`).
+1. **`AGENTS.md`** — Свод 16 обязательных правил разработки, регламент сборки и окружение проекта под GoLand 2026.3 и эталон 0.6.2.
+2. **`CHANGELOG.md`** — Описание релиза 0.6.2.1 для GoLand 2026.3–2027.1.
+3. **`VERSION`** — Версия плагина (`0.6.2.1`).
 4. **`build.gradle.kts`** — Добавлен `headerParserRegex` для поддержки 4-разрядных версий в changelog.
 5. **`config/ktlint/baseline.xml`** — Обновлены сдвиги строк после правок 0.6.1 (`TinyGoHeapAlloc.kt`, `TinyGoImportInspection.kt`, `TinyGoProjectGeneratorPeer.kt`).
 6. **`detekt-config.yml`** — Конфигурация правил detekt (`MaxLineLength: 140`).
-7. **`gradle.properties`** — Параметры сборки плагина под `0.6.1.1` и GoLand `2026.3` (`pluginSinceBuild = 263`, `pluginUntilBuild = 271.*`).
+7. **`gradle.properties`** — Параметры сборки плагина под `0.6.2.1` и GoLand `2026.3` (`pluginSinceBuild = 263`, `pluginUntilBuild = 271.*`).
