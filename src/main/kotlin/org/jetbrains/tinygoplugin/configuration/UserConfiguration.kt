@@ -1,29 +1,41 @@
 package org.jetbrains.tinygoplugin.configuration
 
+import com.goide.project.GoModuleSettings
 import com.goide.sdk.GoSdk
+import com.goide.sdk.GoSdkService
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
+import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.util.xmlb.XmlSerializerUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.tinygoplugin.sdk.TinyGoSdk
 import org.jetbrains.tinygoplugin.sdk.computeVersion
 import org.jetbrains.tinygoplugin.sdk.nullSdk
 import org.jetbrains.tinygoplugin.sdk.unknownVersion
 import org.jetbrains.tinygoplugin.services.TinyGoServiceScope
+import org.jetbrains.tinygoplugin.services.resetGoFlags
+import org.jetbrains.tinygoplugin.services.scheduleExtractTinyGoSettings
 
 interface UserConfiguration {
     var sdk: TinyGoSdk
     var cachedGoRoot: GoSdk
+    val cachedGoRootTinyGoVersion: String
 }
 
 data class CachedGoRootStorage(
     var sdkUrl: String = "",
+    var tinyGoVersion: String = "",
 )
 
 internal interface UserConfigurationStorage {
@@ -59,7 +71,7 @@ internal class UserConfigurationStorageWrapper :
     UserConfiguration {
     internal fun updateState() {
         tinyGoSdk = state.sdkStorage.toImpl()
-        cachedGoRoot = state.cachedGoRootStorage.toImpl()
+        tinyGoCachedGoRoot = state.cachedGoRootStorage.toImpl()
     }
 
     private var tinyGoSdk: TinyGoSdk = nullSdk
@@ -79,11 +91,15 @@ internal class UserConfigurationStorageWrapper :
             tinyGoSdk = state.sdkStorage.toImpl()
         }
 
+    override val cachedGoRootTinyGoVersion: String
+        get() = state.cachedGoRootStorage.tinyGoVersion
+
     override var cachedGoRoot: GoSdk
         get() = tinyGoCachedGoRoot
         set(value) {
             tinyGoCachedGoRoot = value
-            state.cachedGoRootStorage = value.toStorage()
+            val version = if (value == GoSdk.NULL) "" else tinyGoSdk.sdkVersion.toString()
+            state.cachedGoRootStorage = CachedGoRootStorage(value.homeUrl, version)
         }
     override var cachedGoRootStorage: CachedGoRootStorage
         get() = state.cachedGoRootStorage
@@ -145,6 +161,50 @@ internal class UserConfigurationImpl(
                 }
             }
             sdkListService.retainOnly(validSdks)
+            val (needsSync, needsResetToGo) =
+                readAction {
+                    if (project.isDisposed) return@readAction false to false
+                    val config = project.tinyGoConfiguration()
+                    if (!config.enabled) {
+                        val hasStaleTinyGoFlags =
+                            ModuleManager.getInstance(project).modules.any { module ->
+                                GoModuleSettings
+                                    .getInstance(module)
+                                    .buildTargetSettings
+                                    .customFlags
+                                    .contains("tinygo")
+                            }
+                        return@readAction false to hasStaleTinyGoFlags
+                    }
+                    val goSdk = project.service<GoSdkService>().getSdk(null)
+                    val goVersion = goSdk.version
+                    if (goSdk == GoSdk.NULL || goVersion == null) {
+                        false to false
+                    } else {
+                        val cachedValid = config.cachedGoRoot != GoSdk.NULL && config.cachedGoRoot.srcDir != null
+                        val mismatch =
+                            !cachedValid ||
+                                config.cachedGoRoot.version != goVersion ||
+                                config.cachedGoRootTinyGoVersion != config.sdk.sdkVersion.toString()
+                        mismatch to false
+                    }
+                }
+            if (needsResetToGo) {
+                withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                    if (!project.isDisposed) {
+                        val resetConfig = project.tinyGoConfiguration()
+                        resetConfig.goOS = ""
+                        resetConfig.goArch = ""
+                        resetConfig.goTags = ""
+                        resetConfig.cachedGoRoot = GoSdk.NULL
+                        resetConfig.saveState(project)
+                        resetGoFlags(project)
+                        sendReloadLibrariesSignal(project)
+                    }
+                }
+            } else if (needsSync) {
+                scheduleExtractTinyGoSettings(project)
+            }
         }
     }
 }

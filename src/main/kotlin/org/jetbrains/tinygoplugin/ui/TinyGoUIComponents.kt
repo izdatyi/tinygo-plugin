@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.tinygoplugin.TinyGoBundle
+import org.jetbrains.tinygoplugin.configuration.ConfigurationWithHistory
 import org.jetbrains.tinygoplugin.configuration.GarbageCollector
 import org.jetbrains.tinygoplugin.configuration.Scheduler
 import org.jetbrains.tinygoplugin.configuration.createTargetWrapper
@@ -39,6 +40,7 @@ import org.jetbrains.tinygoplugin.configuration.serialize
 import org.jetbrains.tinygoplugin.sdk.TinyGoSdk
 import org.jetbrains.tinygoplugin.sdk.TinyGoSdkChooserCombo
 import org.jetbrains.tinygoplugin.sdk.nullSdk
+import org.jetbrains.tinygoplugin.services.TinyGoConfigurationWithTagUpdate
 import org.jetbrains.tinygoplugin.services.TinyGoServiceScope
 import java.awt.event.ItemEvent
 import java.io.File
@@ -204,6 +206,43 @@ private fun Row.targetChooser(
             },
             UIPropertyAdapter(wrapper.target),
         ).applyToComponent {
+            var updatingHistory = false
+
+            fun currentHistoryConfig(): ConfigurationWithHistory? =
+                wrapper.obj.tinyGoSettings as? ConfigurationWithHistory
+                    ?: (wrapper.obj.tinyGoSettings as? TinyGoConfigurationWithTagUpdate)?.settings as? ConfigurationWithHistory
+
+            fun refreshTargetsHistory() {
+                val currentTarget = wrapper.target.get()
+                val targets = wrapper.userTargets
+                updatingHistory = true
+                try {
+                    childComponent.history = targets
+                    if (currentTarget.isNotEmpty()) {
+                        childComponent.text = currentTarget
+                        val historyIndex = childComponent.history.indexOf(currentTarget)
+                        if (historyIndex >= 0) {
+                            childComponent.selectedIndex = historyIndex
+                        }
+                    } else if (wrapper.tinyGoSdkPath.get() != nullSdk && targets.isNotEmpty()) {
+                        val firstTarget = targets.first()
+                        childComponent.text = firstTarget
+                        childComponent.selectedIndex = 0
+                        wrapper.target.set(firstTarget)
+                    }
+                } finally {
+                    updatingHistory = false
+                }
+            }
+
+            fun bindTargetsCallback() {
+                currentHistoryConfig()?.onTargetsLoaded = ::refreshTargetsHistory
+            }
+
+            bindTargetsCallback()
+            Disposer.register(sdk.component) {
+                currentHistoryConfig()?.onTargetsLoaded = null
+            }
             val initial = wrapper.target.get()
             if (initial.isNotEmpty()) {
                 text = initial
@@ -222,15 +261,20 @@ private fun Row.targetChooser(
                 }
             }
             childComponent.addItemListener {
-                if (it.stateChange == ItemEvent.SELECTED) {
+                if (!updatingHistory && it.stateChange == ItemEvent.SELECTED) {
                     val newItem = (it.item as? String) ?: ""
                     if (newItem.isNotEmpty() && newItem != wrapper.target.get()) {
                         wrapper.target.set(newItem)
                     }
                 }
             }
+            wrapper.tinyGoSdkPath.afterChange {
+                bindTargetsCallback()
+                refreshTargetsHistory()
+            }
             sdk.component.addChangedListener {
-                childComponent.history = wrapper.userTargets
+                bindTargetsCallback()
+                refreshTargetsHistory()
             }
         }
 }

@@ -1,6 +1,8 @@
 package org.jetbrains.tinygoplugin.services
 
 import com.goide.project.GoModuleSettings
+import com.goide.sdk.GoSdk
+import com.goide.sdk.GoSdkService
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
@@ -10,10 +12,10 @@ import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogPanel
+import com.intellij.openapi.util.Disposer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jetbrains.tinygoplugin.configuration.CachedGoRootInvalidator
 import org.jetbrains.tinygoplugin.configuration.ConfigurationWithHistory
 import org.jetbrains.tinygoplugin.configuration.GarbageCollector
 import org.jetbrains.tinygoplugin.configuration.Scheduler
@@ -105,20 +107,28 @@ class TinyGoConfigurationWithTagUpdate(
 
     override fun modified(project: Project): Boolean {
         val moduleSettings = goSettings(project)
-        if (moduleSettings != null && settings.enabled) {
+        if (moduleSettings != null) {
             val buildSettings = moduleSettings.buildTargetSettings
-            val expectedTags =
-                settings.goTags
-                    .split(' ')
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-            val currentTags =
-                buildSettings.customFlags
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-            if (settings.goArch != buildSettings.arch ||
-                settings.goOS != buildSettings.os ||
-                expectedTags != currentTags
+            if (settings.enabled) {
+                val expectedTags =
+                    settings.goTags
+                        .split(' ')
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                val currentTags =
+                    buildSettings.customFlags
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                if (settings.goArch != buildSettings.arch ||
+                    settings.goOS != buildSettings.os ||
+                    expectedTags != currentTags
+                ) {
+                    return true
+                }
+            } else if (buildSettings.customFlags.contains("tinygo") ||
+                settings.goOS.isNotEmpty() ||
+                settings.goArch.isNotEmpty() ||
+                settings.goTags.isNotEmpty()
             ) {
                 return true
             }
@@ -133,7 +143,7 @@ class TinyGoSettingsService(
     ConfigurationProvider<TinyGoConfiguration> {
     // local copy of the settings
     override var tinyGoSettings: TinyGoConfiguration =
-        TinyGoConfigurationWithTagUpdate(project, this::callExtractor)
+        TinyGoConfigurationWithTagUpdate(project) { }
 
     private val propertiesWrapper = TinyGoPropertiesWrapper(this)
 
@@ -145,69 +155,73 @@ class TinyGoSettingsService(
         val oldConfiguration = project.tinyGoConfiguration()
         val oldSdk = oldConfiguration.sdk
         val oldTarget = oldConfiguration.targetPlatform
+        val oldGc = oldConfiguration.gc
+        val oldScheduler = oldConfiguration.scheduler
         val oldGoOS = oldConfiguration.goOS
         val oldGoArch = oldConfiguration.goArch
         val oldGoTags = oldConfiguration.goTags
+        val downloadingSdk = tinyGoSettings.sdk as? TinyGoDownloadingSdk
 
         if (!tinyGoSettings.enabled) {
-            tinyGoSettings.targetPlatform = ""
             tinyGoSettings.goOS = ""
             tinyGoSettings.goArch = ""
             tinyGoSettings.goTags = ""
-            tinyGoSettings.cachedGoRoot = com.goide.sdk.GoSdk.NULL
+            tinyGoSettings.cachedGoRoot = GoSdk.NULL
             resetGoFlags(project)
-        } else {
+            tinyGoSettings.saveState(project)
+            sendReloadLibrariesSignal(project)
+            return
+        }
+
+        updateTinyGoRunConfigurations()
+        val currentGoVersion = project.service<GoSdkService>().getSdk(null).version
+        val extractionNeeded =
+            downloadingSdk != null ||
+                oldSdk != tinyGoSettings.sdk ||
+                oldTarget != tinyGoSettings.targetPlatform ||
+                oldGc != tinyGoSettings.gc ||
+                oldScheduler != tinyGoSettings.scheduler ||
+                tinyGoSettings.cachedGoRoot == GoSdk.NULL ||
+                tinyGoSettings.cachedGoRoot.version != currentGoVersion ||
+                tinyGoSettings.cachedGoRootTinyGoVersion != tinyGoSettings.sdk.sdkVersion.toString()
+
+        if (!extractionNeeded) {
             propagateGoFlags()
-            updateTinyGoRunConfigurations()
         }
         tinyGoSettings.saveState(project)
-        val sdkOrTargetChanged =
-            oldSdk != tinyGoSettings.sdk ||
-                oldTarget != tinyGoSettings.targetPlatform
-        val flagsChanged =
-            oldGoOS != tinyGoSettings.goOS ||
-                oldGoArch != tinyGoSettings.goArch ||
-                oldGoTags != tinyGoSettings.goTags
-        if (sdkOrTargetChanged || flagsChanged) {
-            sendReloadLibrariesSignal(project)
-        }
-        val downloadingSdk = tinyGoSettings.sdk as? TinyGoDownloadingSdk
         if (downloadingSdk != null) {
             extractTinyGoSettings(project, project.tinyGoConfiguration().also { it.sdk = downloadingSdk })
+        } else if (extractionNeeded) {
+            scheduleExtractTinyGoSettings(project)
+        } else if (
+            oldGoOS != tinyGoSettings.goOS ||
+            oldGoArch != tinyGoSettings.goArch ||
+            oldGoTags != tinyGoSettings.goTags
+        ) {
+            sendReloadLibrariesSignal(project)
         }
     }
 
     override fun createPanel(): DialogPanel {
-        if (tinyGoSettings.enabled && tinyGoSettings.targetPlatform.isNotEmpty()) {
-            val osInvalid = tinyGoSettings.goOS.isEmpty() || tinyGoSettings.goOS == "default"
-            val archInvalid = tinyGoSettings.goArch.isEmpty() || tinyGoSettings.goArch == "default"
-            if (osInvalid || archInvalid) {
-                callExtractor()
+        val extractor = project.service<TinyGoInfoExtractor>()
+        var panelDisposed = false
+        val refreshCallback: () -> Unit = {
+            if (!panelDisposed) {
+                reset()
+            }
+        }
+        extractor.onSettingsUpdatedEdt = refreshCallback
+        Disposer.register(disposable!!) {
+            panelDisposed = true
+            if (extractor.onSettingsUpdatedEdt === refreshCallback) {
+                extractor.onSettingsUpdatedEdt = null
             }
         }
         return generateSettingsPanel(project, propertiesWrapper, disposable!!)
     }
 
-    private fun callExtractor() {
-        val extractionSettings = tinyGoSettings as TinyGoConfigurationWithTagUpdate
-        TinyGoServiceScope.getScope(project).launch(ModalityState.current().asContextElement()) {
-            val output =
-                project
-                    .service<TinyGoInfoExtractor>()
-                    .extractTinyGoInfo(extractionSettings, CachedGoRootInvalidator(project))
-                    ?: return@launch
-            thisLogger().trace(output)
-            extractionSettings.updateFromTinyGoInfo(output)
-            withContext(Dispatchers.EDT) {
-                if (tinyGoSettings === extractionSettings) {
-                    propertiesWrapper.reset()
-                }
-            }
-        }
-    }
-
     override fun reset() {
-        tinyGoSettings = TinyGoConfigurationWithTagUpdate(project, this::callExtractor)
+        tinyGoSettings = TinyGoConfigurationWithTagUpdate(project) { }
         propertiesWrapper.reset()
         super.reset()
     }

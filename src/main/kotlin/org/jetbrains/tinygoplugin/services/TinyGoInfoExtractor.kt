@@ -22,6 +22,7 @@ import com.intellij.platform.util.progress.withProgressText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.jetbrains.tinygoplugin.TinyGoBundle
 import org.jetbrains.tinygoplugin.configuration.TinyGoConfiguration
@@ -30,6 +31,7 @@ import org.jetbrains.tinygoplugin.sdk.TinyGoDownloadingSdk
 import org.jetbrains.tinygoplugin.sdk.createTinyGoEnvironment
 import org.jetbrains.tinygoplugin.sdk.notifyTinyGoNotConfigured
 import org.jetbrains.tinygoplugin.sdk.osManager
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.jvm.Throws
 import kotlin.time.Duration.Companion.seconds
@@ -158,6 +160,11 @@ class TinyGoInfoExtractor(
     }
 
     private val executor = TinyGoExecutable(project)
+    internal val extractPending = AtomicBoolean(false)
+    internal val extractMutex = Mutex()
+
+    @Volatile
+    internal var onSettingsUpdatedEdt: (() -> Unit)? = null
 
     private fun tinyGoExtractionArguments(settings: TinyGoConfiguration): List<String> = listOf("info") + tinyGoArguments(settings)
 

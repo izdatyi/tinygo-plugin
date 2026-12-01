@@ -15,23 +15,29 @@ import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.util.application
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.messages.MessageBus
+import org.jetbrains.tinygoplugin.sdk.nullSdk
 import org.jetbrains.tinygoplugin.services.TinyGoLibraryLayoutService
+import org.jetbrains.tinygoplugin.services.resetGoFlags
+import org.jetbrains.tinygoplugin.services.scheduleExtractTinyGoSettings
 import java.util.EventListener
 import java.util.concurrent.atomic.AtomicReference
 
 internal class GoSdkChangeListener(
     private val project: Project,
 ) : ModuleRootListener {
-    private val lastGoSdkUrl = AtomicReference<String?>()
+    private val lastGoSdkUrl =
+        AtomicReference<String?>(
+            project.service<GoSdkService>().getSdk(null).homeUrl.ifEmpty { null },
+        )
 
     override fun rootsChanged(event: ModuleRootEvent) {
-        val currentGoSdkUrl = project.service<GoSdkService>().getSdk(null).homeUrl
+        val currentGoSdkUrl = project.service<GoSdkService>().getSdk(null).homeUrl.ifEmpty { return }
         val previousGoSdkUrl = lastGoSdkUrl.getAndSet(currentGoSdkUrl)
-        if (previousGoSdkUrl != null && previousGoSdkUrl != currentGoSdkUrl && project.tinyGoConfiguration().enabled) {
+        if (previousGoSdkUrl != null && previousGoSdkUrl != currentGoSdkUrl) {
             logger<GoSdkChangeListener>().debug(
                 "Go SDK changed from '$previousGoSdkUrl' to '$currentGoSdkUrl'; updating cached GOROOT",
             )
-            sendReloadLibrariesSignal(project)
+            scheduleExtractTinyGoSettings(project)
         }
     }
 }
@@ -66,8 +72,14 @@ class CachedGoRootInvalidator(
     override fun onExtractionFailure() {
         project.service<TinyGoLibraryLayoutService>().clear()
         val tinyGoSettings = project.tinyGoConfiguration()
+        tinyGoSettings.sdk = nullSdk
+        tinyGoSettings.goOS = ""
+        tinyGoSettings.goArch = ""
+        tinyGoSettings.goTags = ""
         tinyGoSettings.cachedGoRoot = GoSdk.NULL
         tinyGoSettings.saveState(project)
+        resetGoFlags(project)
+        sendReloadLibrariesSignal(project)
         updateExtLibrariesAndCleanCache(project)
     }
 }
