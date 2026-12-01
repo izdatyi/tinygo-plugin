@@ -125,12 +125,14 @@ class TinyGoConfigurationWithTagUpdate(
                 ) {
                     return true
                 }
-            } else if (buildSettings.customFlags.contains("tinygo") ||
-                settings.goOS.isNotEmpty() ||
-                settings.goArch.isNotEmpty() ||
-                settings.goTags.isNotEmpty()
-            ) {
-                return true
+            } else {
+                val hasSavedFlags =
+                    settings.goOS.isNotEmpty() ||
+                        settings.goArch.isNotEmpty() ||
+                        settings.goTags.isNotEmpty()
+                if (buildSettings.customFlags.contains("tinygo") || hasSavedFlags) {
+                    return true
+                }
             }
         }
         return settings.modified(project)
@@ -153,10 +155,6 @@ class TinyGoSettingsService(
         super.apply()
         thisLogger().warn("Apply called")
         val oldConfiguration = project.tinyGoConfiguration()
-        val oldSdk = oldConfiguration.sdk
-        val oldTarget = oldConfiguration.targetPlatform
-        val oldGc = oldConfiguration.gc
-        val oldScheduler = oldConfiguration.scheduler
         val oldGoOS = oldConfiguration.goOS
         val oldGoArch = oldConfiguration.goArch
         val oldGoTags = oldConfiguration.goTags
@@ -174,17 +172,7 @@ class TinyGoSettingsService(
         }
 
         updateTinyGoRunConfigurations()
-        val currentGoVersion = project.service<GoSdkService>().getSdk(null).version
-        val extractionNeeded =
-            downloadingSdk != null ||
-                oldSdk != tinyGoSettings.sdk ||
-                oldTarget != tinyGoSettings.targetPlatform ||
-                oldGc != tinyGoSettings.gc ||
-                oldScheduler != tinyGoSettings.scheduler ||
-                tinyGoSettings.cachedGoRoot == GoSdk.NULL ||
-                tinyGoSettings.cachedGoRoot.version != currentGoVersion ||
-                tinyGoSettings.cachedGoRootTinyGoVersion != tinyGoSettings.sdk.sdkVersion.toString()
-
+        val extractionNeeded = isExtractionNeeded(oldConfiguration, downloadingSdk)
         if (!extractionNeeded) {
             propagateGoFlags()
         }
@@ -200,6 +188,25 @@ class TinyGoSettingsService(
         ) {
             sendReloadLibrariesSignal(project)
         }
+    }
+
+    private fun isExtractionNeeded(
+        oldConfiguration: TinyGoConfiguration,
+        downloadingSdk: TinyGoDownloadingSdk?,
+    ): Boolean {
+        val currentGoVersion = project.service<GoSdkService>().getSdk(null).version
+        val compilerChanged =
+            downloadingSdk != null ||
+                oldConfiguration.sdk != tinyGoSettings.sdk ||
+                oldConfiguration.targetPlatform != tinyGoSettings.targetPlatform
+        val optionsChanged =
+            oldConfiguration.gc != tinyGoSettings.gc ||
+                oldConfiguration.scheduler != tinyGoSettings.scheduler
+        val cachedGoRootStale =
+            tinyGoSettings.cachedGoRoot == GoSdk.NULL ||
+                tinyGoSettings.cachedGoRoot.version != currentGoVersion ||
+                tinyGoSettings.cachedGoRootTinyGoVersion != tinyGoSettings.sdk.sdkVersion.toString()
+        return compilerChanged || optionsChanged || cachedGoRootStale
     }
 
     override fun createPanel(): DialogPanel {

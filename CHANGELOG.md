@@ -4,13 +4,16 @@
 
 ## [Unreleased]
 
-## [0.6.2.2]
+## [0.6.2.3]
 
 ### Fixed
 
 - Fix unresolved code after a TinyGo SDK download in Settings until the project opens again.
 - Fix Export TinyGo Target for boards such as `pico` and `feather-m4` on TinyGo 0.28 and later.
 - Fix TinyGo turned on in a Go project after OK on the TinyGo settings page.
+- Synchronize `cached GOROOT` and Go module build flags on project startup, Go SDK changes, and TinyGo settings apply without redundant `tinygo info` calls on UI clicks.
+- Automatically reset TinyGo SDK to `<No SDK>` and restore standard Go flags when `tinygo info` fails while preserving target platform, GC, and scheduler settings.
+- Automatically refresh the target platform dropdown list once predefined targets finish loading.
 
 ## [0.6.1.1]
 

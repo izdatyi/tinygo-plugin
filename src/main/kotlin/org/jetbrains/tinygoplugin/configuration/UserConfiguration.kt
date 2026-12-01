@@ -142,53 +142,8 @@ internal class UserConfigurationImpl(
         XmlSerializerUtil.copyBean(state, this.myState.state)
         this.myState.updateState()
         TinyGoServiceScope.getScope(project).launch(Dispatchers.IO) {
-            val sdkListService = service<TinyGoSdkList>()
-            val allSdks = sdkListService.loadedSdks.toList()
-            val validSdks = mutableListOf<TinyGoSdk>()
-            for (sdk in allSdks) {
-                if (sdk.refreshValidity()) {
-                    sdk.computeVersion(project)
-                    validSdks.add(sdk)
-                }
-            }
-            val currentSdk = myState.sdk
-            if (currentSdk.refreshValidity()) {
-                if (currentSdk.computeVersion(project)) {
-                    myState.sdk = currentSdk
-                }
-                if (validSdks.none { it.homeUrl == currentSdk.homeUrl }) {
-                    validSdks.add(currentSdk)
-                }
-            }
-            sdkListService.retainOnly(validSdks)
-            val (needsSync, needsResetToGo) =
-                readAction {
-                    if (project.isDisposed) return@readAction false to false
-                    val config = project.tinyGoConfiguration()
-                    if (!config.enabled) {
-                        val hasStaleTinyGoFlags =
-                            ModuleManager.getInstance(project).modules.any { module ->
-                                GoModuleSettings
-                                    .getInstance(module)
-                                    .buildTargetSettings
-                                    .customFlags
-                                    .contains("tinygo")
-                            }
-                        return@readAction false to hasStaleTinyGoFlags
-                    }
-                    val goSdk = project.service<GoSdkService>().getSdk(null)
-                    val goVersion = goSdk.version
-                    if (goSdk == GoSdk.NULL || goVersion == null) {
-                        false to false
-                    } else {
-                        val cachedValid = config.cachedGoRoot != GoSdk.NULL && config.cachedGoRoot.srcDir != null
-                        val mismatch =
-                            !cachedValid ||
-                                config.cachedGoRoot.version != goVersion ||
-                                config.cachedGoRootTinyGoVersion != config.sdk.sdkVersion.toString()
-                        mismatch to false
-                    }
-                }
+            refreshStoredSdks()
+            val (needsSync, needsResetToGo) = evaluateStartupState()
             if (needsResetToGo) {
                 withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                     if (!project.isDisposed) {
@@ -207,4 +162,55 @@ internal class UserConfigurationImpl(
             }
         }
     }
+
+    private suspend fun refreshStoredSdks() {
+        val sdkListService = service<TinyGoSdkList>()
+        val allSdks = sdkListService.loadedSdks.toList()
+        val validSdks = mutableListOf<TinyGoSdk>()
+        for (sdk in allSdks) {
+            if (sdk.refreshValidity()) {
+                sdk.computeVersion(project)
+                validSdks.add(sdk)
+            }
+        }
+        val currentSdk = myState.sdk
+        if (currentSdk.refreshValidity()) {
+            if (currentSdk.computeVersion(project)) {
+                myState.sdk = currentSdk
+            }
+            if (validSdks.none { it.homeUrl == currentSdk.homeUrl }) {
+                validSdks.add(currentSdk)
+            }
+        }
+        sdkListService.retainOnly(validSdks)
+    }
+
+    private suspend fun evaluateStartupState(): Pair<Boolean, Boolean> =
+        readAction {
+            if (project.isDisposed) return@readAction false to false
+            val config = project.tinyGoConfiguration()
+            if (!config.enabled) {
+                val hasStaleTinyGoFlags =
+                    ModuleManager.getInstance(project).modules.any { module ->
+                        GoModuleSettings
+                            .getInstance(module)
+                            .buildTargetSettings
+                            .customFlags
+                            .contains("tinygo")
+                    }
+                return@readAction false to hasStaleTinyGoFlags
+            }
+            val goSdk = project.service<GoSdkService>().getSdk(null)
+            val goVersion = goSdk.version
+            if (goSdk == GoSdk.NULL || goVersion == null) {
+                false to false
+            } else {
+                val cachedValid = config.cachedGoRoot != GoSdk.NULL && config.cachedGoRoot.srcDir != null
+                val mismatch =
+                    !cachedValid ||
+                        config.cachedGoRoot.version != goVersion ||
+                        config.cachedGoRootTinyGoVersion != config.sdk.sdkVersion.toString()
+                mismatch to false
+            }
+        }
 }

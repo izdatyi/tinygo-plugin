@@ -25,13 +25,17 @@ import java.util.concurrent.atomic.AtomicReference
 internal class GoSdkChangeListener(
     private val project: Project,
 ) : ModuleRootListener {
-    private val lastGoSdkUrl =
-        AtomicReference<String?>(
-            project.service<GoSdkService>().getSdk(null).homeUrl.ifEmpty { null },
-        )
+    private val lastGoSdkUrl = AtomicReference<String?>(currentGoSdkUrl())
+
+    private fun currentGoSdkUrl(): String? =
+        project
+            .service<GoSdkService>()
+            .getSdk(null)
+            .homeUrl
+            .ifEmpty { null }
 
     override fun rootsChanged(event: ModuleRootEvent) {
-        val currentGoSdkUrl = project.service<GoSdkService>().getSdk(null).homeUrl.ifEmpty { return }
+        val currentGoSdkUrl = currentGoSdkUrl() ?: return
         val previousGoSdkUrl = lastGoSdkUrl.getAndSet(currentGoSdkUrl)
         if (previousGoSdkUrl != null && previousGoSdkUrl != currentGoSdkUrl) {
             logger<GoSdkChangeListener>().debug(

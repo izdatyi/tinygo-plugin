@@ -184,6 +184,36 @@ private fun Panel.tinyGoSettings(
     }
 }
 
+private fun TextFieldWithHistoryWithBrowseButton.selectTarget(value: String) {
+    childComponent.text = value
+    val historyIndex = childComponent.history.indexOf(value)
+    if (historyIndex >= 0) {
+        childComponent.selectedIndex = historyIndex
+    }
+}
+
+private fun TextFieldWithHistoryWithBrowseButton.refreshTargetsHistory(
+    wrapper: TinyGoPropertiesWrapper,
+    setUpdating: (Boolean) -> Unit,
+) {
+    val currentTarget = wrapper.target.get()
+    val targets = wrapper.userTargets
+    setUpdating(true)
+    try {
+        childComponent.history = targets
+        if (currentTarget.isNotEmpty()) {
+            selectTarget(currentTarget)
+        } else if (wrapper.tinyGoSdkPath.get() != nullSdk && targets.isNotEmpty()) {
+            val firstTarget = targets.first()
+            childComponent.text = firstTarget
+            childComponent.selectedIndex = 0
+            wrapper.target.set(firstTarget)
+        }
+    } finally {
+        setUpdating(false)
+    }
+}
+
 private fun Row.targetChooser(
     project: Project?,
     wrapper: TinyGoPropertiesWrapper,
@@ -198,66 +228,30 @@ private fun Row.targetChooser(
         .bind(
             { component: TextFieldWithHistoryWithBrowseButton -> component.text },
             { component: TextFieldWithHistoryWithBrowseButton, value: String ->
-                component.text = value
-                val historyIndex = component.childComponent.history.indexOf(value)
-                if (historyIndex >= 0) {
-                    component.childComponent.selectedIndex = historyIndex
-                }
+                component.selectTarget(value)
             },
             UIPropertyAdapter(wrapper.target),
         ).applyToComponent {
             var updatingHistory = false
-
-            fun currentHistoryConfig(): ConfigurationWithHistory? =
+            val historyConfig: () -> ConfigurationWithHistory? = {
                 wrapper.obj.tinyGoSettings as? ConfigurationWithHistory
-                    ?: (wrapper.obj.tinyGoSettings as? TinyGoConfigurationWithTagUpdate)?.settings as? ConfigurationWithHistory
-
-            fun refreshTargetsHistory() {
-                val currentTarget = wrapper.target.get()
-                val targets = wrapper.userTargets
-                updatingHistory = true
-                try {
-                    childComponent.history = targets
-                    if (currentTarget.isNotEmpty()) {
-                        childComponent.text = currentTarget
-                        val historyIndex = childComponent.history.indexOf(currentTarget)
-                        if (historyIndex >= 0) {
-                            childComponent.selectedIndex = historyIndex
-                        }
-                    } else if (wrapper.tinyGoSdkPath.get() != nullSdk && targets.isNotEmpty()) {
-                        val firstTarget = targets.first()
-                        childComponent.text = firstTarget
-                        childComponent.selectedIndex = 0
-                        wrapper.target.set(firstTarget)
-                    }
-                } finally {
-                    updatingHistory = false
-                }
+                    ?: (wrapper.obj.tinyGoSettings as? TinyGoConfigurationWithTagUpdate)
+                        ?.settings as? ConfigurationWithHistory
             }
-
-            fun bindTargetsCallback() {
-                currentHistoryConfig()?.onTargetsLoaded = ::refreshTargetsHistory
-            }
+            val refresh = { refreshTargetsHistory(wrapper) { updatingHistory = it } }
+            val bindTargetsCallback = { historyConfig()?.onTargetsLoaded = refresh }
 
             bindTargetsCallback()
             Disposer.register(sdk.component) {
-                currentHistoryConfig()?.onTargetsLoaded = null
+                historyConfig()?.onTargetsLoaded = null
             }
             val initial = wrapper.target.get()
             if (initial.isNotEmpty()) {
-                text = initial
-                val historyIndex = childComponent.history.indexOf(initial)
-                if (historyIndex >= 0) {
-                    childComponent.selectedIndex = historyIndex
-                }
+                selectTarget(initial)
             }
             wrapper.target.afterChange {
                 if (childComponent.text != it) {
-                    childComponent.text = it
-                    val historyIndex = childComponent.history.indexOf(it)
-                    if (historyIndex >= 0) {
-                        childComponent.selectedIndex = historyIndex
-                    }
+                    selectTarget(it)
                 }
             }
             childComponent.addItemListener {
@@ -270,11 +264,11 @@ private fun Row.targetChooser(
             }
             wrapper.tinyGoSdkPath.afterChange {
                 bindTargetsCallback()
-                refreshTargetsHistory()
+                refresh()
             }
             sdk.component.addChangedListener {
                 bindTargetsCallback()
-                refreshTargetsHistory()
+                refresh()
             }
         }
 }

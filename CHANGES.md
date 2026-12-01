@@ -1,6 +1,6 @@
 # Полный отчет об изменениях относительно оригинального релиза JetBrains (версия 0.6.2)
 
-В данном документе приведено **построчное сравнение каждого измененного файла** исходного кода плагина с эталонным репозиторием `tinygo-plugin-jetbrains` (v0.6.2) для версии форка `0.6.2.2`.
+В данном документе приведено **построчное сравнение каждого измененного файла** исходного кода плагина с эталонным репозиторием `tinygo-plugin-jetbrains` (v0.6.2) для версии форка `0.6.2.3`.
 Все файлы перечислены в **строгом алфавитном порядке**.
 
 ---
@@ -13,14 +13,13 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/configuration/CachedGoRootUpdater.kt`
 
 #### Построчные изменения:
-1. **Удалены лишние фоновые корутины (строки 19, 21):**
-   * Удалены `import kotlinx.coroutines.launch` и `import org.jetbrains.tinygoplugin.services.TinyGoServiceScope`.
-2. **Метод `GoSdkChangeListener.rootsChanged` (строки 27–34):**
-   * **Было в оригинале:** Запускал `TinyGoServiceScope.getScope(project).launch { ... }` внутри листенера корней.
-   * **Стало:** Прямая синхронная проверка `previousGoSdkUrl != null && previousGoSdkUrl != currentGoSdkUrl`.
-   * **Для чего:** Исключение фонового процесса и ложного срабатывания при холодном старте IDE.
-3. **Метод `updateExtLibrariesAndCleanCache` (строки 75–81):**
-   * Чистый вызов `GoLibrariesUtil.updateLibraries` без инвалидации глобальных кэшей IDE (в соответствии с Правилом №10).
+1. **Класс `GoSdkChangeListener` (строки 25–47):**
+   * Прямая синхронная проверка `previousGoSdkUrl != null && previousGoSdkUrl != currentGoSdkUrl` с запуском `scheduleExtractTinyGoSettings(project)`.
+   * **Для чего:** Исключение фонового процесса при холодном старте IDE и коалесцированное обновление `cached GOROOT` при смене Go SDK.
+2. **Класс `CachedGoRootInvalidator` (строки 73–89):**
+   * При провале извлечения параметров (`tinygo info`) сбрасывает `sdk = nullSdk`, `goOS`, `goArch`, `goTags`, `cachedGoRoot = GoSdk.NULL`, сохраняет состояние, вызывает `resetGoFlags(project)` и `sendReloadLibrariesSignal(project)`, сохраняя выбранные пользователем `targetPlatform`, `gc`, `scheduler`.
+3. **Метод `updateExtLibrariesAndCleanCache` (строки 91–97):**
+   * Чистый вызов `GoLibrariesUtil.updateLibraries` без инвалидации глобальных кэшей IDE.
 
 ---
 
@@ -28,12 +27,14 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/configuration/ConfigurationWithHistory.kt`
 
 #### Построчные изменения:
-1. **Свойство `targetPlatform` (строки 33–40):**
+1. **Свойство `targetPlatform` (строки 35–42):**
    * Добавлена проверка `if (value.isNotEmpty() && ...)` перед добавлением таргета в историю.
    * **Для чего:** Защита от сохранения пустой строки `""` в список пользовательских таргетов.
-2. **Свойство `userTargets` (строки 42–46):**
+2. **Свойство `userTargets` (строки 44–48):**
    * Добавлена фильтрация `settings.userTargets.filter { it.isNotBlank() } + predefinedTargets`.
    * **Для чего:** Полное исключение пустых элементов из выпадающего списка `Target platform`.
+3. **Асинхронная загрузка `predefinedTargets` и колбэк `onTargetsLoaded` (строки 60–72):**
+   * После фонового сканирования директории `targets` в SDK вызывает `onTargetsLoaded` на EDT для автоматического обновления выпадающего списка `Target platform` в открытом окне настроек.
 
 ---
 
@@ -100,12 +101,14 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/services/TinyGoInfoExtractor.kt`
 
 #### Построчные изменения:
-1. **Функция `extractTinyGoInfo` (строки 45–66):**
+1. **Функция `extractTinyGoInfo` (строки 46–77):**
    * Сохранен фикс `0.6.1`: `withContext(Dispatchers.IO) { GoSdk.fromHomePath(cachedGoRoot.firstGroup(), true) }` для синхронного обновления VFS при создании нового `cached GOROOT`.
    * Не перезаписываются `gc` и `scheduler` из вывода `tinygo info`.
-2. **Метод `createExecutor` (строки 96–120):**
+2. **Метод `createExecutor` (строки 97–121):**
    * Использование `createTinyGoEnvironment(project, sdkRoot, mapOf("GOTOOLCHAIN" to "local"))` и опций `.withPtyEnabled(false)` / `.withConsoleMode()` на Windows.
    * **Для чего:** Стабильный запуск `tinygo info` с корректными `GOROOT`, `TINYGOROOT` и `PATH`/`Path` на Windows без блокировок PTY.
+3. **Поля синхронизации в `TinyGoInfoExtractor` (строки 163–167):**
+   * Добавлены `extractPending`, `extractMutex` и колбэк `onSettingsUpdatedEdt` для коалесцирования запусков `tinygo info` и обновления открытой страницы настроек после завершения фонового извлечения.
 
 ---
 
@@ -220,11 +223,12 @@
 #### Построчные изменения:
 1. **Свойство `sdk` в `TinyGoConfigurationWithTagUpdate`:**
    * Сохранены правки `0.6.2` (`replaceWhenDownloaded` и конвертация скачанного `TinyGoDownloadingSdk` в локальный SDK).
-2. **Метод `modified(project)`:**
-   * Проверяет расхождения флагов `goArch`, `goOS` и нормализованных `goTags` с модулем GoLand. Кнопка «Apply» становится активной, если модуль GoLand не синхронизирован с настройками TinyGo, и корректно отключается после применения.
-3. **Метод `apply()`:**
-   * Сохранен `super.apply()` для сохранения данных формы UI DSL v2 в GoLand 2026.3, а также вызов `extractTinyGoSettings` из `0.6.2` при нажатии OK во время скачивания SDK.
-   * При отключении TinyGo сбрасывает настройки модуля (`resetGoFlags(project)`), при включении применяет флаги (`propagateGoFlags`) и сохраняет проект.
+2. **Метод `modified(project)` (строки 108–139):**
+   * Проверяет расхождения флагов `goArch`, `goOS` и нормализованных `goTags` с модулем GoLand; при отключенном TinyGo отслеживает остаточные флаги `tinygo` в модуле или в сохраненных полях настроек.
+3. **Методы `apply()`, `isExtractionNeeded()` и `createPanel()` (строки 154–228):**
+   * Сохранен `super.apply()` для UI DSL v2 и вызов `extractTinyGoSettings` при скачивании SDK; при отключении сбрасывает `goOS`, `goArch`, `goTags`, `cachedGoRoot` и вызывает `resetGoFlags(project)` (не затирая `targetPlatform`, `gc`, `scheduler`).
+   * При включении запускает `scheduleExtractTinyGoSettings(project)` при смене SDK, параметров компилятора или устаревании `cachedGoRoot`, иначе напрямую вызывает `propagateGoFlags()`.
+   * В `createPanel()` подписывает `extractor.onSettingsUpdatedEdt` на обновление формы с защитой от утечки после закрытия диалога через `Disposer`.
 
 ---
 
@@ -232,10 +236,12 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/services/TinyGoSettingsUtils.kt`
 
 #### Построчные изменения:
-1. **Функции `extractTinyGoSettings`, `propagateGoFlags` и `resetGoFlags` (строки 18–73):**
-   * Перенесена `extractTinyGoSettings` из `0.6.2` (сдвиг номеров строк наших функций).
-   * Сохранен фикс `0.6.1` с `XmlSerializerUtil.copyBean(goSettings.buildTargetSettings, buildSettings)` в сочетании с обновлением `GoBuildTargetSettings` по всем модулям проекта, фильтрацией пустых тегов и обязательным `project.save()`.
-   * Добавлена `resetGoFlags(project)` для сброса флагов при отключении TinyGo.
+1. **Функции `scheduleExtractTinyGoSettings` и `extractTinyGoSettings` (строки 33–114):**
+   * Коалесцируют запуск `tinygo info` под `extractPending` / `extractMutex`; при успехе и валидном `cachedGoRoot` сохраняют состояние и вызывают `propagateGoFlags`, при ошибке сбрасывают `sdk = nullSdk`, `goOS`, `goArch`, `goTags`, `cachedGoRoot = GoSdk.NULL` и вызывают `resetGoFlags(project)` с сохранением `targetPlatform`, `gc`, `scheduler`.
+   * После завершения обновляют библиотеки GoLand и уведомляют открытое окно настроек через `extractor.onSettingsUpdatedEdt`.
+2. **Функции `propagateGoFlags` и `resetGoFlags` (строки 116–153):**
+   * Сохранен фикс `0.6.1` с `XmlSerializerUtil.copyBean(goSettings.buildTargetSettings, buildSettings)`, обновлением `GoBuildTargetSettings` по всем модулям проекта, фильтрацией пустых тегов и обязательным `project.save()`.
+   * Добавлена `resetGoFlags(project)` для сброса флагов при отключении TinyGo или ошибке `tinygo info`.
 
 ---
 
@@ -243,11 +249,12 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/ui/TinyGoUIComponents.kt`
 
 #### Построчные изменения:
-1. **Метод `tinyGoSdkComboChooser`:**
+1. **Метод `tinyGoSdkComboChooser` (строки 91–133):**
    * Учтен параметр `selectFirstSdk` из `0.6.2` (`false` в Settings, `true` в мастере нового проекта): в Settings исключен принудительный автовыбор первого SDK при старте в режиме `<No SDK>`.
-2. **Метод `targetChooser`:**
-   * Сохранена инициализация `text = initial` и синхронизация `childComponent.selectedIndex`.
-   * Сохранен фильтр в `addItemListener` (`if (it.stateChange == ItemEvent.SELECTED && newItem.isNotEmpty())`), исключающий затирание выбранного таргета при открытии диалога.
+2. **Вспомогательные функции `selectTarget`, `refreshTargetsHistory` и метод `targetChooser` (строки 187–274):**
+   * Сохранена инициализация выбранного таргета и синхронизация `childComponent.selectedIndex`.
+   * Привязаны `onTargetsLoaded`, `wrapper.tinyGoSdkPath.afterChange` и `sdk.component.addChangedListener` для обновления истории таргетов после загрузки `predefinedTargets`, с автоподстановкой первого таргета только если текущее поле пустое и выбран SDK.
+   * Сохранен фильтр в `addItemListener` (`!updatingHistory && it.stateChange == ItemEvent.SELECTED && newItem.isNotEmpty()`), исключающий затирание таргета при открытии диалога или обновлении списка.
 
 ---
 
@@ -255,18 +262,20 @@
 **Путь:** `src/main/kotlin/org/jetbrains/tinygoplugin/configuration/UserConfiguration.kt`
 
 #### Построчные изменения:
-1. **Метод `loadState` (строки 125–149):**
-   * Добавлен разовый опрос `computeVersion` для сохраненных SDK и активного SDK проекта при старте GoLand с отбором валидных SDK (`refreshValidity()`) и очисткой несуществующих записей через `sdkListService.retainOnly(validSdks)`.
-   * **Для чего:** Актуализация версий SDK и удаление несуществующих путей из `tinygo.sdk.xml` ровно **один раз при открытии проекта**.
+1. **Структура `CachedGoRootStorage` и `UserConfigurationStorageWrapper` (строки 36–109):**
+   * Добавлено поле `tinyGoVersion` в `CachedGoRootStorage` и свойство `cachedGoRootTinyGoVersion` для отслеживания соответствия `cached GOROOT` версии активного `TinyGoSdk`.
+2. **Метод `loadState` и приватные хелперы `refreshStoredSdks`, `evaluateStartupState` (строки 141–215):**
+   * Выполняют разовый опрос `computeVersion` и `refreshValidity()` для сохраненных SDK при старте GoLand с очисткой несуществующих записей через `sdkListService.retainOnly(validSdks)`.
+   * При несовпадении версий `GoSdk`/`TinyGoSdk` с сохраненным `cached GOROOT` планируют `scheduleExtractTinyGoSettings(project)`, а при отключенном TinyGo с остаточными флагами `"tinygo"` в модуле сбрасывают их через `resetGoFlags(project)`.
 
 ---
 
 # 2. Файлы конфигурации сборки и проекта
 
 1. **`AGENTS.md`** — Свод 16 обязательных правил разработки, регламент сборки и окружение проекта под GoLand 2026.3 и эталон 0.6.2.
-2. **`CHANGELOG.md`** — Описание релиза 0.6.2.2 для GoLand 2026.3–2027.1.
-3. **`VERSION`** — Версия плагина (`0.6.2.2`).
+2. **`CHANGELOG.md`** — Описание релиза 0.6.2.3 для GoLand 2026.3–2027.1.
+3. **`VERSION`** — Версия плагина (`0.6.2.3`).
 4. **`build.gradle.kts`** — Добавлен `headerParserRegex` для поддержки 4-разрядных версий в changelog.
-5. **`config/ktlint/baseline.xml`** — Обновлены сдвиги строк после правок 0.6.1 (`TinyGoHeapAlloc.kt`, `TinyGoImportInspection.kt`, `TinyGoProjectGeneratorPeer.kt`).
+5. **`config/ktlint/baseline.xml`** — Обновлены сдвиги строк под актуальное состояние кодовой базы `0.6.2.3` (включая `TinyGoTarget.kt`, `TinyGoProjectGenerator.kt`, `TinyGoDownloadSdkService.kt`).
 6. **`detekt-config.yml`** — Конфигурация правил detekt (`MaxLineLength: 140`).
-7. **`gradle.properties`** — Параметры сборки плагина под `0.6.2.2` и GoLand `2026.3` (`pluginSinceBuild = 263`, `pluginUntilBuild = 271.*`).
+7. **`gradle.properties`** — Параметры сборки плагина под `0.6.2.3` и GoLand `2026.3` (`pluginSinceBuild = 263`, `pluginUntilBuild = 271.*`).
